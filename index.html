@@ -1,0 +1,226 @@
+import { useState, useEffect, useRef } from "react";
+
+const API_KEY_STORAGE = 'yt_api_key';
+
+export default function App() {
+  const [apiKey, setApiKey] = useState(localStorage.getItem(API_KEY_STORAGE) || '');
+  const [keyInput, setKeyInput] = useState('');
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [current, setCurrent] = useState(null); // {id, title, thumb}
+  const [paused, setPaused] = useState(false);
+  const iframeRef = useRef(null);
+
+  function saveKey() {
+    if (!keyInput) return;
+    localStorage.setItem(API_KEY_STORAGE, keyInput);
+    setApiKey(keyInput);
+  }
+
+  async function doSearch() {
+    if (!apiKey) { setError('הכנס מפתח API קודם'); return; }
+    if (!query.trim()) return;
+    setLoading(true);
+    setError('');
+    setResults([]);
+    try {
+      const url = `https://www.googleapis.com/youtube/v3/search?part=snippet&q=${encodeURIComponent(query)}&type=video&maxResults=15&key=${apiKey}`;
+      const r = await fetch(url);
+      const data = await r.json();
+      if (data.error) { setError('שגיאת API: ' + (data.error.message || '')); setLoading(false); return; }
+      if (!data.items?.length) { setError('לא נמצאו תוצאות'); setLoading(false); return; }
+      setResults(data.items);
+    } catch(e) { setError('שגיאת רשת'); }
+    setLoading(false);
+  }
+
+  function playVideo(id, title, thumb) {
+    setCurrent({ id, title, thumb });
+    setPaused(false);
+  }
+
+  function togglePlay() {
+    if (!current) return;
+    setPaused(p => !p);
+  }
+
+  function stopPlayer() {
+    setCurrent(null);
+    setPaused(false);
+  }
+
+  useEffect(() => {
+    if (current && 'mediaSession' in navigator) {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: current.title,
+        artwork: [{ src: current.thumb, sizes: '320x180', type: 'image/jpeg' }]
+      });
+      navigator.mediaSession.setActionHandler('play', () => setPaused(false));
+      navigator.mediaSession.setActionHandler('pause', () => setPaused(true));
+    }
+  }, [current]);
+
+  const iframeSrc = current
+    ? `https://www.youtube.com/embed/${current.id}?autoplay=${paused ? 0 : 1}&playsinline=1&controls=0`
+    : null;
+
+  return (
+    <div style={s.body}>
+      {/* HEADER */}
+      <div style={s.header}>
+        <span style={s.logo}>♪ YTMusic</span>
+      </div>
+
+      {/* API KEY SETUP */}
+      {!apiKey && (
+        <div style={s.card}>
+          <div style={s.cardTitle}>🔑 מפתח YouTube API — חד-פעמי</div>
+          <div style={s.cardSub}>
+            1. כנס ל-<a href="https://console.cloud.google.com" target="_blank" style={s.link}>console.cloud.google.com</a><br/>
+            2. פרויקט חדש ← YouTube Data API v3 ← Enable<br/>
+            3. Credentials ← Create API Key ← הדבק כאן
+          </div>
+          <div style={s.row}>
+            <input
+              style={s.keyInput}
+              placeholder="AIza..."
+              type="password"
+              value={keyInput}
+              onChange={e => setKeyInput(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && saveKey()}
+              dir="ltr"
+            />
+            <button style={s.gradBtn} onClick={saveKey}>שמור</button>
+          </div>
+        </div>
+      )}
+
+      {/* SEARCH */}
+      {apiKey && (
+        <div style={s.row2}>
+          <input
+            style={s.searchInput}
+            placeholder="חפש שיר, אמן..."
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            onKeyDown={e => e.key === 'Enter' && doSearch()}
+            type="search"
+          />
+          <button style={s.gradBtn} onClick={doSearch}>🔍</button>
+        </div>
+      )}
+
+      {/* ERROR */}
+      {error && <div style={s.error}>{error}</div>}
+
+      {/* LOADING */}
+      {loading && <div style={s.loading}>מחפש...</div>}
+
+      {/* RESULTS */}
+      {results.length > 0 && (
+        <div style={s.sectionLabel}>תוצאות</div>
+      )}
+      <div style={s.results}>
+        {results.map(item => {
+          const id = item.id.videoId;
+          const title = item.snippet.title;
+          const channel = item.snippet.channelTitle;
+          const thumb = (item.snippet.thumbnails.medium || item.snippet.thumbnails.default).url;
+          const isActive = current?.id === id;
+          return (
+            <div
+              key={id}
+              style={{ ...s.resultItem, ...(isActive ? s.resultActive : {}) }}
+              onClick={() => playVideo(id, title, thumb)}
+            >
+              <img src={thumb} alt="" style={s.thumb} loading="lazy" />
+              <div style={s.resultInfo}>
+                <div style={s.resultTitle}>{title}</div>
+                <div style={s.resultMeta}>{channel}</div>
+              </div>
+              <div style={s.playIcon}>{isActive && !paused ? '♪' : '▶'}</div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* HIDDEN IFRAME */}
+      {iframeSrc && (
+        <div style={s.iframeWrap}>
+          <iframe
+            ref={iframeRef}
+            key={current?.id}
+            src={iframeSrc}
+            width="320"
+            height="180"
+            frameBorder="0"
+            allow="autoplay; encrypted-media"
+            allowFullScreen
+          />
+        </div>
+      )}
+
+      {/* PLAYER BAR */}
+      {current && (
+        <div style={s.playerBar}>
+          <div style={s.playerInfo}>
+            <img src={current.thumb} alt="" style={s.nowThumb} />
+            <div style={s.nowInfo}>
+              <div style={s.nowTitle}>{current.title}</div>
+              <div style={s.nowStatus}>{paused ? 'מושהה' : 'מנגן ♪'}</div>
+            </div>
+          </div>
+          <div style={s.controls}>
+            <button style={s.ctrlBtn} onClick={stopPlayer}>⏹ עצור</button>
+            <button style={{ ...s.ctrlBtn, ...s.ctrlPrimary }} onClick={togglePlay}>
+              {paused ? '▶' : '⏸'}
+            </button>
+            <button style={s.ctrlBtn} onClick={() => window.open(`https://youtu.be/${current.id}`, '_blank')}>YT ↗</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const accent = '#7c6af7';
+const accent2 = '#f7706a';
+const gradient = `linear-gradient(135deg, ${accent}, ${accent2})`;
+
+const s = {
+  body: { background: '#0a0a0f', color: '#f0f0f8', fontFamily: 'Inter, sans-serif', minHeight: '100dvh', paddingBottom: 110, direction: 'rtl' },
+  header: { padding: '20px 20px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' },
+  logo: { fontFamily: 'Space Grotesk, sans-serif', fontSize: 22, fontWeight: 700, background: gradient, WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' },
+  card: { margin: '0 16px 20px', background: '#13131a', border: '1px solid #2a2a3a', borderRadius: 18, padding: 18 },
+  cardTitle: { fontSize: 15, fontWeight: 600, marginBottom: 8 },
+  cardSub: { fontSize: 12, color: '#6b6b8a', lineHeight: 1.8, marginBottom: 14 },
+  link: { color: accent },
+  row: { display: 'flex', gap: 8 },
+  row2: { padding: '0 16px 20px', display: 'flex', gap: 10 },
+  keyInput: { flex: 1, background: '#1c1c27', border: '1px solid #2a2a3a', borderRadius: 10, padding: '11px 14px', color: '#f0f0f8', fontSize: 13, outline: 'none', direction: 'ltr' },
+  searchInput: { flex: 1, background: '#13131a', border: '1px solid #2a2a3a', borderRadius: 14, padding: '14px 18px', color: '#f0f0f8', fontSize: 15, outline: 'none', textAlign: 'right' },
+  gradBtn: { background: gradient, border: 'none', borderRadius: 10, padding: '11px 16px', color: 'white', fontSize: 14, fontWeight: 600, cursor: 'pointer' },
+  error: { margin: '0 16px 16px', background: 'rgba(247,112,106,.1)', border: '1px solid rgba(247,112,106,.3)', borderRadius: 12, padding: '12px 16px', fontSize: 13, color: '#f7706a' },
+  loading: { textAlign: 'center', padding: '30px 20px', color: '#6b6b8a', fontSize: 14 },
+  sectionLabel: { padding: '0 16px 12px', fontSize: 12, fontWeight: 600, color: '#6b6b8a', textTransform: 'uppercase', letterSpacing: '0.08em' },
+  results: { padding: '0 16px', display: 'flex', flexDirection: 'column', gap: 10 },
+  resultItem: { display: 'flex', alignItems: 'center', gap: 14, background: '#13131a', border: '1px solid #2a2a3a', borderRadius: 16, padding: 12, cursor: 'pointer', textAlign: 'right' },
+  resultActive: { borderColor: accent, background: '#1c1c27' },
+  thumb: { width: 72, height: 52, borderRadius: 10, objectFit: 'cover', flexShrink: 0 },
+  resultInfo: { flex: 1, minWidth: 0 },
+  resultTitle: { fontSize: 14, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginBottom: 4 },
+  resultMeta: { fontSize: 12, color: '#6b6b8a' },
+  playIcon: { fontSize: 18, flexShrink: 0, color: accent },
+  iframeWrap: { position: 'fixed', top: -9999, left: -9999, width: 1, height: 1, overflow: 'hidden' },
+  playerBar: { position: 'fixed', bottom: 0, left: 0, right: 0, padding: '12px 16px 24px', background: 'rgba(10,10,15,.97)', backdropFilter: 'blur(20px)', borderTop: '1px solid #2a2a3a', display: 'flex', flexDirection: 'column', gap: 10, zIndex: 100 },
+  playerInfo: { display: 'flex', alignItems: 'center', gap: 12 },
+  nowThumb: { width: 44, height: 44, borderRadius: 10, objectFit: 'cover', flexShrink: 0 },
+  nowInfo: { flex: 1, minWidth: 0, textAlign: 'right' },
+  nowTitle: { fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+  nowStatus: { fontSize: 11, color: accent, marginTop: 2 },
+  controls: { display: 'flex', gap: 8 },
+  ctrlBtn: { background: '#1c1c27', border: '1px solid #2a2a3a', borderRadius: 10, padding: '9px 14px', color: '#f0f0f8', fontSize: 15, cursor: 'pointer', flex: 1, textAlign: 'center' },
+  ctrlPrimary: { background: gradient, borderColor: 'transparent', fontSize: 18 },
+};
